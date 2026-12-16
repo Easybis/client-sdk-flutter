@@ -464,6 +464,10 @@ class LiveKitPlugin : FlutterPlugin, MethodCallHandler {
         result.success(null)
       }
 
+      "setCameraFilters" -> {
+        handleSetCameraFilters(call, result)
+      }
+
       "setAndroidSpeakerphoneOn" -> {
         val enable = call.argument<Boolean>("enable") ?: false
         val force = call.argument<Boolean>("force") ?: false
@@ -477,8 +481,39 @@ class LiveKitPlugin : FlutterPlugin, MethodCallHandler {
     }
   }
 
+  // Easybis 16-12-2026: camera filters (background blur, black and white) per local camera track.
+  private val cameraFilters = mutableMapOf<String, CameraFilterProcessor>()
+
+  private fun handleSetCameraFilters(call: MethodCall, result: Result) {
+    val trackId = call.argument<String>("trackId")
+    val blur = call.argument<Boolean>("blur") ?: false
+    val mono = call.argument<Boolean>("mono") ?: false
+    val track = trackId?.let { flutterWebRTCPlugin.getLocalTrack(it) } as? com.cloudwebrtc.webrtc.video.LocalVideoTrack
+    if (trackId == null || track == null) {
+      result.error("NO_TRACK", "No local camera track $trackId", null)
+      return
+    }
+    var p = cameraFilters[trackId]
+    if (p == null && (blur || mono)) {
+      p = CameraFilterProcessor().also {
+        cameraFilters[trackId] = it
+        track.addProcessor(it)
+      }
+    }
+    p?.blur = blur
+    p?.mono = mono
+    if (p != null && !blur && !mono) {
+      track.removeProcessor(p)
+      p.close()
+      cameraFilters.remove(trackId)
+    }
+    result.success(null)
+  }
+
   override fun onDetachedFromEngine(@NonNull binding: FlutterPlugin.FlutterPluginBinding) {
     channel.setMethodCallHandler(null)
+    cameraFilters.values.forEach { it.close() }
+    cameraFilters.clear()
 
     audioSwitchManager?.dispose()
     audioSwitchManager = null
